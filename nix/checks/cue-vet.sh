@@ -91,18 +91,38 @@ EOF
   fi
 done
 
-# The event schema accepts what the publisher hook emits …
-cue vet -d '#RefUpdated' "$eventSchema" "$events/ref-updated.json"
-# … and stays closed: a field outside the git-derivable
+# The event schema accepts what the publisher hook and the integrator emit …
+while read -r def event; do
+  cue vet -d "$def" "$eventSchema" "$events/$event.json"
+done <<'EOF'
+#RefUpdated ref-updated
+#IntegrationSucceeded integration-succeeded
+#RequestStale request-stale
+EOF
+# … and every event stays closed: a field outside the git-derivable
 # identity — wall-clock time, a hostname — must be rejected,
 # or replay determinism silently dies. An abbreviated object
 # id is rejected for the same reason.
-for bad in "$events"/rejected/*.json; do
-  if cue vet -d '#RefUpdated' "$eventSchema" "$bad"; then
-    echo "cue-vet: expected $(basename "$bad") to be rejected" >&2
+while read -r def bad names; do
+  if cue vet -d "$def" "$eventSchema" "$events/rejected/$bad.json" > "$bad.err" 2>&1; then
+    echo "cue-vet: expected events/rejected/$bad.json to be rejected" >&2
     exit 1
   fi
-done
+  grep -qF -- "$names" "$bad.err" || {
+    echo "cue-vet: events/rejected/$bad.json was rejected without naming $names" >&2
+    cat "$bad.err" >&2
+    exit 1
+  }
+done <<'EOF'
+#RefUpdated short-object-id new:
+#RefUpdated timestamped time:
+#IntegrationSucceeded integration-succeeded-timestamped time:
+#RequestStale request-stale-timestamped time:
+EOF
+[ "$(find "$events/rejected" -name '*.json' | wc -l)" = 4 ] || {
+  echo "cue-vet: events/rejected/ holds a case the list above does not name" >&2
+  exit 1
+}
 
 # The rejected declarations, and the words each rejection must name.
 while IFS=$'\t' read -r name names; do
@@ -172,7 +192,8 @@ done <<'EOF'
 project-drops-floor-exact policy.classes.guarded.carry.exact
 not-a-mode policy.classes.guarded.carry."same-file"
 cap-below-one policy.restack.maxAutomaticVersions
-restack-outside-project restack: conflicting values "INVALID: unknown top-level field
+restack-outside-project restack: conflicting values
+restack-outside-project "INVALID: unknown top-level field
 forged-carry-row policy.classes.injected.paths."unused\ncarry\tguarded\tsame-paths": field not allowed
 EOF
 
@@ -284,7 +305,8 @@ while read -r fixture names; do
     exit 1
   }
 done <<'EOF'
-top-level-reader reader: conflicting values "INVALID: unknown top-level field
+top-level-reader reader: conflicting values
+top-level-reader "INVALID: unknown top-level field
 no-readers readers: field is required but not present
 no-identity identity: field is required but not present
 short-identity identity: invalid value "9da6809f"
@@ -292,7 +314,7 @@ unsafe-project-name project: invalid value "../app"
 unsafe-reader-name readers."../operator": field not allowed
 reader-declined readers.anyone: conflicting values true and false
 redeclared-principal readers."two words": field not allowed
-web-declaration project: cannot use
+web-declaration project: conflicting values
 EOF
 [ "$(find "$readPolicies/rejected" -name '*.cue' | wc -l)" = 9 ] || {
   echo "cue-vet: read/rejected/ holds a case the list above does not name" >&2

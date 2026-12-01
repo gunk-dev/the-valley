@@ -1,0 +1,1 @@
+{"event":"request-stale","repo":"the-valley","change":"c1","target":"refs/heads/main","tip":"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3","reason":"evidence","checks":["cue-vet"]}

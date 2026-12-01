@@ -15,7 +15,7 @@
 //   Validate a payload:  cue vet -d '#RefUpdated' schema/events.cue <payload>.json
 package valley
 
-// #Integration is what every integrator outcome carries: which project,
+// _integration is what every integrator outcome carries: which project,
 // which change, and which stream the change was judged against. The
 // integrator is a single writer per target stream, so these three name the
 // commit point exactly.
@@ -24,7 +24,11 @@ package valley
 // `refs/the-valley/integration-requests/<target>/<change>`, which is where
 // the request is durable. The bus is a projection of that ref, never a
 // second place a request lives.
-#Integration: {
+//
+// It is a hidden struct rather than a definition: embedding a closed
+// definition would refuse the fields each outcome adds. The definitions
+// that embed it are what close the payload.
+_integration: {
 	// The project name on the publishing host — the same name
 	// #Host.projects keys on, and the <repo> token of the subject.
 	repo: =~"^[a-zA-Z0-9][a-zA-Z0-9._-]*$"
@@ -45,7 +49,7 @@ package valley
 // projection of what git already records: replaying the target's history
 // reproduces the same pair.
 #IntegrationSucceeded: {
-	#Integration
+	_integration
 
 	// The event's type, and its subject's last token.
 	event: "integration-succeeded"
@@ -69,7 +73,7 @@ package valley
 // Staleness is the unified failure mode: there is no rejection event here,
 // because a change whose evidence has moved is not wrong, it is behind.
 #RequestStale: {
-	#Integration
+	_integration
 
 	// The event's type, and its subject's last token.
 	event: "request-stale"

@@ -1,3 +1,6 @@
+// CUE before v0.18 needs the experiment to read the postfix alias ~(ID,_).
+@experiment(aliasv2)
+
 // Package valley is the canonical domain model of a valley host: what the
 // host serves, independent of any machine that serves it.
 //
@@ -20,7 +23,7 @@ import "strings"
 	// identifier: its repository, its plan graph, its policy/read and its
 	// read grants all name it by it. Its web name, name, is the
 	// identifier unless the declaration gives another.
-	projects: [ID=#ProjectName]: #Project & {name: *ID | #ProjectName}
+	projects: [#ProjectName]~(ID,_): #Project & {name: *ID | #ProjectName}
 
 	// groups maps each group's identifier to its declaration. The
 	// identifier never changes, and the projects of the group name it.

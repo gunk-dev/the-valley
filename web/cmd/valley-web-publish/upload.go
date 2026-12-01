@@ -29,15 +29,32 @@ const (
 	firstBackoff   = 2 * time.Second
 )
 
-// How long each request may take. A commit waits for the receiver to
-// fetch and check every bundle it was sent.
+// How long each request may take. A body's time grows with its size, from
+// bodyTimeoutMin to bodyTimeoutMax, at bodyRateMin bytes a second. A
+// commit waits for the receiver to fetch and check every bundle it was
+// sent.
 const (
 	authorizationTimeout = time.Minute
 	manifestTimeout      = 2 * time.Minute
-	bodyTimeout          = 30 * time.Minute
-	commitTimeout        = 30 * time.Minute
+	bodyTimeoutMin       = 2 * time.Minute
+	bodyTimeoutMax       = 30 * time.Minute
+	bodyRateMin          = 256 << 10
+	commitTimeout        = 10 * time.Minute
 	maxReply             = 1 << 20
 )
+
+// bodyTimeoutFor is how long a body of size bytes may take. The size is
+// held to the cap before it is multiplied, so none overflows the duration.
+func bodyTimeoutFor(size int64) time.Duration {
+	const atMax = int64((bodyTimeoutMax-bodyTimeoutMin)/time.Second) * bodyRateMin
+	switch {
+	case size <= 0:
+		return bodyTimeoutMin
+	case size >= atMax:
+		return bodyTimeoutMax
+	}
+	return bodyTimeoutMin + time.Duration(size)*time.Second/bodyRateMin
+}
 
 // bundles are each exported project's bundle of main, by project: the
 // file, and the body it makes. A bundle is made once for each source tip
@@ -327,6 +344,9 @@ func (p *publisher) sign(r *reading, bodies map[string]export.Body, sequence int
 //     receiver's high-water mark, waiting for it when it is close;
 //   - superseded and no-manifest, with a new manifest, after a pause.
 //
+// Before each retry the idle connections are closed, so it does not reuse
+// one that a failed request left dead or closing.
+//
 // Every other refusal ends the pass: it says the token, the manifest or a
 // body is wrong, or that the clocks disagree by more than the receiver's
 // window, and the operator has to see it. Out-of-window is the last of
@@ -382,6 +402,10 @@ func (p *publisher) upload(ctx context.Context, r *reading, digest string, ack a
 		if err := p.sleep(ctx, pause); err != nil {
 			return err
 		}
+		// After the pause, not before it: HTTP/2 ends a cancelled request's
+		// stream in the background, and until then its connection is not
+		// idle and would be kept for the retry.
+		rc.client.CloseIdleConnections()
 	}
 }
 
@@ -485,6 +509,12 @@ func checkReceiver(raw string) error {
 // newClient is the HTTP client uploads are made with. It follows no
 // redirect and uses no proxy: it connects to the receiver configured, and
 // neither a POST nor the token is ever sent elsewhere.
+//
+// The requests of one attempt share a connection. One left idle while a
+// pass reads the valley is closed before the receiver, or a proxy in front
+// of it, drops it. An HTTP/2 connection that receives nothing is pinged, so
+// a dead one fails its request within the two ping timeouts; over HTTP/1
+// only the request's own timeout does.
 func newClient() *http.Client {
 	return &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -492,8 +522,9 @@ func newClient() *http.Client {
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: commitTimeout,
-			IdleConnTimeout:       90 * time.Second,
+			IdleConnTimeout:       15 * time.Second,
 			ForceAttemptHTTP2:     true,
+			HTTP2:                 &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 15 * time.Second},
 		},
 	}
 }
@@ -530,7 +561,7 @@ func (rc receiver) postManifest(ctx context.Context, signed []byte) (export.Inve
 // putBody is step 2, for one body: its bytes as they are, with their
 // declared size as the Content-Length and no Content-Encoding.
 func (rc receiver) putBody(ctx context.Context, sequence int64, b export.Body, open func() (io.ReadCloser, error)) error {
-	return rc.do(ctx, bodyTimeout, http.MethodPut, export.BodyPath(sequence, b.SHA256), "application/octet-stream",
+	return rc.do(ctx, bodyTimeoutFor(b.Size), http.MethodPut, export.BodyPath(sequence, b.SHA256), "application/octet-stream",
 		open, b.Size, http.StatusNoContent, "", nil)
 }
 

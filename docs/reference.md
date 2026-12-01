@@ -4231,8 +4231,11 @@ valley-web-publish --instance-repo /srv/git/valley.git --instance valley-host \
 - **Requests:** Each body is sent with its declared byte size in `Content-Length` and without
   `Content-Encoding`. The HTTP client connects directly to `--receiver`, ignores proxy environment
   variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`), and refuses HTTP redirects. A manifest post
-  times out after 2 minutes, and a body upload or commit times out after 30 minutes. Any response
-  body over 1 MiB fails the request.
+  times out after 2 minutes and a commit after 10 minutes. A body upload times out after 2 minutes
+  plus 1 second for each 256 KiB of the body, up to 30 minutes. The client closes a connection idle
+  for 15 seconds, and pings an HTTP/2 connection that receives nothing for 30 seconds, closing it
+  when no reply comes within 15 seconds. Before each upload retry, it closes its idle connections.
+  Any response body over 1 MiB fails the request.
 - **`--out`:** The pass writes what it would send to `<dir>`: `authorization` (the signed
   authorization), `manifest` (the signed manifest), `export.json`, and `bundles/<project>.bundle`.
   It writes them in a temporary directory beside `<dir>` and renames it into place, so a reader
